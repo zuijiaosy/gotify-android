@@ -180,7 +180,7 @@ Android 8.0 发布于 2017 年，覆盖率已足够高，为更老版本付出�
 
 ## ADR-A008：Maven 仓库走阿里云镜像
 
-- Status: Accepted
+- Status: Superseded by ADR-A010
 - Date: 2026-08-09
 
 ### Decision
@@ -225,4 +225,44 @@ CI 直接调 `./gradlew` 而不是 `scripts/*.sh`：后者封装的是开发机�
 - 首次发布前必须在仓库 Secrets 配置 `KEYSTORE_BASE64` 等四项，缺失时 workflow 明确失败
 - keystore 一旦丢失，老用户无法覆盖升级，只能改包名重发（README「发布」一节已警告备份）
 - `versionCode` 取 workflow 运行序号，单调递增但与版本名不对应；本地构建恒为 1
-- `settings.gradle.kts` 的阿里云镜像在境外 runner 上未必最快，官方源在列表后兜底，暂不为 CI 做区分
+- CI 上的仓库列表与本地不同（见 ADR-A010）
+
+## ADR-A010：镜像只用于 google()，且不在 CI 生效
+
+- Status: Accepted
+- Date: 2026-08-10
+- Supersedes: ADR-A008
+
+### Decision
+
+`settings.gradle.kts` 按环境变量 `CI`（GitHub Actions 自动设置为 `true`）分两套仓库列表：
+
+- **CI**：纯官方源，不含任何镜像。
+- **开发机**：阿里云 google + public 镜像，加 `mavenCentral()` / `gradlePluginPortal()`，
+  **列表中不出现 `google()`**。
+
+`scripts/env.sh` 清除代理变量的做法不变（对 SDK 下载仍有意义）。
+
+### Rationale
+
+关键事实是开发机的代理是 **TUN 透明模式**：出站 TCP 被整体接管，`unset HTTP_PROXY` 之类的
+环境变量对它无效——实测 Gradle daemon 在没有任何 proxy 配置（全局与项目 `gradle.properties`
+都不含 proxy 项）的情况下，仍持有到 `127.0.0.1:7897` 的连接。这修正了 ADR-A008 的归因：
+问题不是"代理变量没清干净"，而是本机根本没有不经代理的出口。
+
+`maven.google.com` 会 301 重定向到 `dl.google.com`，后者的连接会被透明代理吞掉，
+**而 Gradle 对此没有超时**。因此把 `google()` 留在列表末尾当兜底是有害的：
+一旦某个依赖在镜像上漏命中而顺位走到它，构建不是报错而是永久挂起
+（实测卡在 `:app:checkDebugAarMetadata`，日志停住无任何提示，极难判断原因）。
+本地列表干脆不列 `google()`，漏命中就明确 404 报错。
+
+阿里云 public 镜像同样保留：Maven Central 虽然直连正常（约 1s），
+但删掉它之后确实出现过依赖漏命中，收益不抵风险。
+
+GitHub runner 在境外且对 Google 源无障碍，访问阿里云是净负担，因此 CI 侧完全不用镜像。
+
+### Consequences
+
+- 开发机必须能访问阿里云镜像，否则无法解析 androidx/AGP 依赖，且没有兜底源
+- CI 与本地走不同的仓库列表，存在「一边能解析另一边不能」的可能，需要各自跑过才算验证
+- 若将来本机网络环境变化（关掉 TUN），可以重新评估是否把 `google()` 加回兜底
