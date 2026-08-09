@@ -1,5 +1,6 @@
 # Gotify Android
 
+[![Check](https://github.com/zuijiaosy/gotify-android/actions/workflows/check.yml/badge.svg)](https://github.com/zuijiaosy/gotify-android/actions/workflows/check.yml)
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-brightgreen)](#构建与运行)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-purple)](app/build.gradle.kts)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)

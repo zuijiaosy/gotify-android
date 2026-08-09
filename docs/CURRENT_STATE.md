@@ -19,7 +19,8 @@
 | 通知 | `notify/NotificationService.kt` | ✅ 四档优先级渠道 |
 | Markdown | `ui/MarkdownRenderer.kt` | ✅ 自写解析器 |
 | 界面 | `ui/*Screen.kt` | ✅ 列表 / 详情 / 设置 |
-| 发布 | `.github/workflows/release.yml` | ✅ 打 tag 出签名 APK（见 ADR-A009） |
+| 发布 | `.github/workflows/release.yml` | ✅ 打 tag 出签名 APK，已试跑验证（见 ADR-A009） |
+| 门禁 | `.github/workflows/check.yml` | ✅ 推分支与 PR 跑 `gradlew build` |
 
 规模：2065 行 Kotlin + 56 行资源 XML（**无 layout 文件**，界面全部 Compose）+ 693 行测试。
 对比官方 `gotify/android` 约 12500 行且零测试。
@@ -80,13 +81,13 @@ Markdown 渲染器移植了 mac 版 `MarkdownRenderingTests.swift` 的全部用�
 - 行内强调用「就近配对」简化规则，intraword 强调的边缘行为可能与 mac 版有细微差异（ADR-A005）
 - 不支持表格、图片、HTML（按字面量显示）
 - 单服务器，无多账号切换
-- 发布 workflow 已就位，但**尚未在仓库 Secrets 配置签名密钥**，配置前打 tag 会直接失败
-  （四项 Secret 的生成与配置步骤见 README「发布」一节）
+- 签名 keystore 只存在于开发机 `~/.keystores/gotify-android/`，**必须自行异地备份**：
+  丢失后老用户无法覆盖升级，只能改包名重发
 
 ## 下一步
 
-1. 配置 `KEYSTORE_BASE64` 等四项 Secrets，手动触发一次 workflow 试跑，确认能出签名 APK
-2. 真机验证 Doze 下的保活表现与开机自启（需用户操作）
+1. 真机验证 Doze 下的保活表现与开机自启（需用户操作）
+2. 打 `v0.1.0` 发第一个正式版
 3. 视情况补：Markdown 链接可点击
 
 ## 环境备忘
