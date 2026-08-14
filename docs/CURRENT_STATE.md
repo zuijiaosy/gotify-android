@@ -31,13 +31,17 @@
   Token 校验仍旧调用 `/current/user`，只是不把用户名带进 UI（设置页的「测试连接」不受影响）。
 - 列表行时间统一到分钟精度：一小时内「刚刚 / xx 分钟前」，今天「HH:mm」，
   今年「MM-dd HH:mm」，跨年「yyyy-MM-dd HH:mm」。原先跨天只显示 `MM-dd`，看不到时分。
+- **修正时区错误**：`date` 带的是服务端自己的偏移（官方镜像默认 UTC），原先直接
+  格式化 `OffsetDateTime`，等于把服务器墙上时间当本地时间显示，东八区会慢 8 小时。
+  现在统一 `atZoneSameInstant(ZoneId.systemDefault())` 后再格式化，列表与详情页都受影响。
+  精确到分钟之前这个偏差只在跨日边界露头，所以一直没被发现。
 
 ## 测试
 
-共 58 个用例，全部通过。
+共 60 个用例，全部通过。
 
 ```bash
-scripts/test.sh    # 53 个执行通过，5 个集成测试自动跳过（未设 GOTIFY_E2E）
+scripts/test.sh    # 55 个执行通过，5 个集成测试自动跳过（未设 GOTIFY_E2E）
 scripts/e2e.sh     # 那 5 个集成测试打真实本地 Gotify 服务端，全部通过
 ```
 

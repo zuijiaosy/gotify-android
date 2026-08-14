@@ -1,9 +1,12 @@
 package com.lin.gotify
 
 import com.lin.gotify.model.GotifyMessage
+import com.lin.gotify.ui.fullTime
 import com.lin.gotify.ui.relativeTime
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -51,5 +54,30 @@ class FormattingTest {
     @Test
     fun `日期无法解析时返回空串`() {
         assertEquals("", GotifyMessage(id = 1, date = "not-a-date").relativeTime)
+    }
+
+    /** 服务端多为 UTC，直接按原偏移格式化会慢 8 小时 */
+    @Test
+    fun `UTC 时间戳换算到设备时区`() {
+        val original = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"))
+        try {
+            val m = GotifyMessage(id = 1, date = "2026-01-02T10:00:00Z")
+            assertEquals("2026-01-02 18:00", m.fullTime)
+        } finally {
+            TimeZone.setDefault(original)
+        }
+    }
+
+    @Test
+    fun `列表行同样按设备时区判断今天`() {
+        val now = OffsetDateTime.now()
+        assumeTrue(now.hour >= 2)
+        val local = now.minusHours(2)
+        val fromServer = local.withOffsetSameInstant(ZoneOffset.UTC)
+        assertEquals(
+            local.format(DateTimeFormatter.ofPattern("HH:mm")),
+            msgAt(fromServer).relativeTime
+        )
     }
 }

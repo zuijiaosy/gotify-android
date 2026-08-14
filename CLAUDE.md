@@ -8,7 +8,7 @@ Gotify Android 是 [gotify-mac](../gotify-mac) 的安卓版：一个极简的 Go
 （Kotlin + Jetpack Compose）。功能对齐 mac 版，而非对齐官方 `gotify/android`——
 官方版约 12500 行且塞了 OIDC 登录、mTLS、日志页、分享推送、图片加载等我们不需要的功能。
 
-本项目约 1900 行 Kotlin，零布局 XML，53 个单元测试。
+本项目约 1900 行 Kotlin，零布局 XML，55 个单元测试。
 **保活部分是移植官方实现的**（ADR-A002），其余独立编写。
 
 实际进度以 `docs/CURRENT_STATE.md` 为准。
