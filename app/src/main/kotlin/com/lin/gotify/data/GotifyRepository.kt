@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 sealed interface ConnectionState {
     data object Checking : ConnectionState
     data class Unconfigured(val hint: String) : ConnectionState
-    data class Connected(val user: String) : ConnectionState
+    data object Connected : ConnectionState
     data class Reconnecting(val hint: String) : ConnectionState
     data class Failed(val hint: String) : ConnectionState
 }
@@ -30,8 +30,7 @@ data class UiState(
         get() = when (val c = connection) {
             is ConnectionState.Checking -> "检查中…"
             is ConnectionState.Unconfigured -> c.hint
-            // 用户名可能为空（验证用户失败但流仍在重连），此时不显示尾巴上的冒号
-            is ConnectionState.Connected -> if (c.user.isBlank()) "已连接" else "已连接：${c.user}"
+            is ConnectionState.Connected -> "已连接"
             is ConnectionState.Reconnecting -> c.hint
             is ConnectionState.Failed -> c.hint
         }
@@ -65,7 +64,6 @@ class GotifyRepository(
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var client: GotifyClient? = null
-    private var userName = ""
     private var lastIdentity: String? = null
 
     /**
@@ -117,8 +115,8 @@ class GotifyRepository(
         client = newClient
 
         try {
-            userName = newClient.currentUser().name
-            publish(connection = ConnectionState.Connected(userName))
+            newClient.currentUser() // 只为验证 Token，用户名不进 UI
+            publish(connection = ConnectionState.Connected)
         } catch (e: GotifyError.Unauthorized) {
             publish(connection = ConnectionState.Failed("Token 无效（401）"))
             return@withLock false
@@ -149,7 +147,7 @@ class GotifyRepository(
     /** 实时流连上：REST 补拉断线期间遗漏的消息。对应 mac 版 startStream 的 .connected 分支 */
     suspend fun onStreamConnected() = mutex.withLock {
         val client = this.client ?: return@withLock
-        publish(connection = ConnectionState.Connected(userName))
+        publish(connection = ConnectionState.Connected)
 
         val maxID = store.maxKnownID
         var backfill: List<GotifyMessage>? = null

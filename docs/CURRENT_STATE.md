@@ -1,6 +1,6 @@
 # 当前进度
 
-更新于 2026-08-09
+更新于 2026-08-14
 
 ## 已完成
 
@@ -25,12 +25,19 @@
 规模：2065 行 Kotlin + 56 行资源 XML（**无 layout 文件**，界面全部 Compose）+ 693 行测试。
 对比官方 `gotify/android` 约 12500 行且零测试。
 
+## 近期调整（2026-08-14）
+
+- 首页顶栏只显示「已连接」，不再带用户名。`ConnectionState.Connected` 随之改为 `data object`，
+  Token 校验仍旧调用 `/current/user`，只是不把用户名带进 UI（设置页的「测试连接」不受影响）。
+- 列表行时间统一到分钟精度：一小时内「刚刚 / xx 分钟前」，今天「HH:mm」，
+  今年「MM-dd HH:mm」，跨年「yyyy-MM-dd HH:mm」。原先跨天只显示 `MM-dd`，看不到时分。
+
 ## 测试
 
-共 53 个用例，全部通过。
+共 58 个用例，全部通过。
 
 ```bash
-scripts/test.sh    # 48 个执行通过，5 个集成测试自动跳过（未设 GOTIFY_E2E）
+scripts/test.sh    # 53 个执行通过，5 个集成测试自动跳过（未设 GOTIFY_E2E）
 scripts/e2e.sh     # 那 5 个集成测试打真实本地 Gotify 服务端，全部通过
 ```
 
