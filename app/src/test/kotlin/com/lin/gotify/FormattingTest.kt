@@ -1,7 +1,10 @@
 package com.lin.gotify
 
 import com.lin.gotify.model.GotifyMessage
+import com.lin.gotify.model.PriorityTier
+import com.lin.gotify.ui.compactPreview
 import com.lin.gotify.ui.fullTime
+import com.lin.gotify.ui.label
 import com.lin.gotify.ui.relativeTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -79,5 +82,22 @@ class FormattingTest {
             local.format(DateTimeFormatter.ofPattern("HH:mm")),
             msgAt(fromServer).relativeTime
         )
+    }
+
+    @Test
+    fun `摘要清理空行与多余缩进`() {
+        assertEquals(
+            "第一行\n第二行",
+            "\n  第一行  \n\n   \n第二行\n".compactPreview()
+        )
+        assertEquals("", "   \n\t\n ".compactPreview())
+    }
+
+    @Test
+    fun `优先级中文标签映射完整`() {
+        assertEquals("紧急", PriorityTier.CRITICAL.label)
+        assertEquals("高", PriorityTier.HIGH.label)
+        assertEquals("普通", PriorityTier.NORMAL.label)
+        assertEquals("低", PriorityTier.LOW.label)
     }
 }

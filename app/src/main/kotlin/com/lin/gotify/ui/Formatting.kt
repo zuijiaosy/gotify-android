@@ -1,6 +1,7 @@
 package com.lin.gotify.ui
 
 import com.lin.gotify.model.GotifyMessage
+import com.lin.gotify.model.PriorityTier
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
@@ -36,3 +37,21 @@ val GotifyMessage.relativeTime: String
 /** 详情页的完整时间戳 */
 val GotifyMessage.fullTime: String
     get() = localTime?.format(fullStamp) ?: date
+
+/** 优先级分档的中文标签，辅助色条传达紧急程度 */
+val PriorityTier.label: String
+    get() = when (this) {
+        PriorityTier.CRITICAL -> "紧急"
+        PriorityTier.HIGH -> "高"
+        PriorityTier.NORMAL -> "普通"
+        PriorityTier.LOW -> "低"
+    }
+
+/**
+ * 列表行两行摘要专用：去掉空白行与行首尾多余空白，避免多段落消息在第二行只留一个省略号。
+ */
+fun String.compactPreview(): String =
+    lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n")

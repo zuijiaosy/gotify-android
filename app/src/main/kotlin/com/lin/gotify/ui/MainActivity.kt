@@ -57,6 +57,10 @@ class MainActivity : ComponentActivity() {
             app.repository.reloadConfig()
             if (app.settings.current().isConfigured) {
                 WebSocketService.start(this@MainActivity)
+            } else {
+                // 未配置时服务不会启动，没人把状态从初始的「检查中」推进到「未配置」，
+                // 首页会一直显示正在连接。refresh() 在未配置时只发布状态、不发请求
+                app.repository.refresh()
             }
         }
 

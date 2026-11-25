@@ -2,7 +2,9 @@
 <resources>
     <!-- 仅用于启动窗口；界面配色全部由 Compose 的 MaterialTheme 负责 -->
     <style name="Theme.GotifyAndroid" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8FAFC</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>
