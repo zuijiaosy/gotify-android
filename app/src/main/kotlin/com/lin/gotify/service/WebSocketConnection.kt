@@ -27,12 +27,19 @@ import kotlin.time.Duration.Companion.seconds
  *   只有 AlarmManager 能把设备唤醒来重连
  * - ID 代际校验（syncExec）：旧连接的回调必须丢弃，否则会串写状态。
  *   与 mac 版 AppModel 的 refreshGeneration 是同一思路
+ *
+ * 在官方基础上补的两处（ADR-A011，均有单元测试）：
+ * - callTimeout：只约束握手（OkHttp 在升级成功后 timeoutEarlyExit），
+ *   否则 readTimeout(0) 下握手卡住会永远停在 CONNECTING，所有重连入口都被跳过
+ * - onClosing 回一个 close：OkHttp 只有双方都发过 close 才回调 onClosed，
+ *   不回的话服务端主动断开要等 ping 超时（1-2 分钟）才被发现
  */
 class WebSocketConnection(
     private val baseUrl: String,
     private val token: String,
-    private val alarmManager: AlarmManager,
+    private val alarm: ReconnectAlarm,
     private val reconnectDelay: Duration = 1.minutes,
+    handshakeTimeout: Duration = 30.seconds,
     private val onOpen: () -> Unit,
     private val onMessage: (GotifyMessage) -> Unit,
     private val onClose: () -> Unit,
@@ -50,12 +57,12 @@ class WebSocketConnection(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(1, TimeUnit.MINUTES)
         .connectTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(handshakeTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
     private var state: State? = null
     private var errorCount = 0
-    private var alarmCallback: AlarmManager.OnAlarmListener? = null
 
     /**
      * token 走 query 而非 header：官方客户端如此，经大量用户与各类反向代理验证——
@@ -86,14 +93,29 @@ class WebSocketConnection(
         webSocket = client.newWebSocket(request, Listener(nextId))
     }
 
+    /**
+     * 无条件重建连接并清零退避。用于默认网络切换：旧网络上的 socket 已死，
+     * 但状态仍是 CONNECTED，[start] 会直接跳过，只能等 ping 超时才发现。
+     */
+    @Synchronized
+    fun restart() {
+        Log.i(TAG, "WebSocket: forced restart")
+        close()
+        errorCount = 0
+        start()
+    }
+
     @Synchronized
     fun close() {
-        alarmCallback?.let { alarmManager.cancel(it) }
-        alarmCallback = null
+        alarm.cancel()
         webSocket?.let {
-            it.close(1000, "")
+            // 握手中的连接 close() 只是排队一个 close 帧，挂着的握手不会被打断，要 cancel
+            if (state == State.CONNECTED) it.close(1000, "") else it.cancel()
             closed()
             Log.i(TAG, "WebSocket(${ID.get()}): closing existing connection.")
+            // 主动关闭的连接作废其代际：cancel 引发的 onFailure 是异步回调，
+            // 不作废的话被丢弃的连接对象还会自己排一个重连 Alarm
+            ID.incrementAndGet()
         }
     }
 
@@ -111,16 +133,7 @@ class WebSocketConnection(
         state = State.SCHEDULED
 
         Log.i(TAG, "WebSocket: scheduling a restart in $scheduleIn (via alarm manager)")
-        alarmCallback?.let { alarmManager.cancel(it) }
-        val callback = AlarmManager.OnAlarmListener { syncExec(id) { start() } }
-        alarmCallback = callback
-        alarmManager.setExact(
-            AlarmManager.RTC_WAKEUP,
-            System.currentTimeMillis() + scheduleIn.inWholeMilliseconds,
-            "gotify-reconnect",
-            callback,
-            null
-        )
+        alarm.schedule(scheduleIn.inWholeMilliseconds) { syncExec(id) { start() } }
     }
 
     private inner class Listener(private val id: Long) : WebSocketListener() {
@@ -148,6 +161,11 @@ class WebSocketConnection(
                 }
                 onMessage(message)
             }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            // 回应对端的 close，OkHttp 才会接着回调 onClosed
+            webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -178,5 +196,39 @@ class WebSocketConnection(
     @Synchronized
     private fun syncExec(id: Long, block: () -> Unit) {
         if (ID.get() == id) block()
+    }
+}
+
+/** 重连定时器。抽成接口只为单元测试可替换，生产实现见 [SystemReconnectAlarm] */
+interface ReconnectAlarm {
+    fun schedule(delayMillis: Long, onFire: () -> Unit)
+    fun cancel()
+}
+
+/**
+ * 必须是 AlarmManager.setExact(RTC_WAKEUP)：Doze 下 Handler.postDelayed 不会触发。
+ * Listener 版本不需要 SCHEDULE_EXACT_ALARM 权限，回调在主线程执行。
+ */
+class SystemReconnectAlarm(private val alarmManager: AlarmManager) : ReconnectAlarm {
+    private var callback: AlarmManager.OnAlarmListener? = null
+
+    @Synchronized
+    override fun schedule(delayMillis: Long, onFire: () -> Unit) {
+        cancel()
+        val listener = AlarmManager.OnAlarmListener { onFire() }
+        callback = listener
+        alarmManager.setExact(
+            AlarmManager.RTC_WAKEUP,
+            System.currentTimeMillis() + delayMillis,
+            "gotify-reconnect",
+            listener,
+            null
+        )
+    }
+
+    @Synchronized
+    override fun cancel() {
+        callback?.let { alarmManager.cancel(it) }
+        callback = null
     }
 }

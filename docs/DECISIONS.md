@@ -266,3 +266,54 @@ GitHub runner 在境外且对 Google 源无障碍，访问阿里云是净负担�
 - 开发机必须能访问阿里云镜像，否则无法解析 androidx/AGP 依赖，且没有兜底源
 - CI 与本地走不同的仓库列表，存在「一边能解析另一边不能」的可能，需要各自跑过才算验证
 - 若将来本机网络环境变化（关掉 TUN），可以重新评估是否把 `google()` 加回兜底
+
+## ADR-A011：在官方保活方案上补握手超时、close 回应与网络切换强制重连
+
+- Status: Accepted
+- Date: 2026-11-25
+- Amends: ADR-A002（保活结构不变，只补官方实现里的几个缺口）
+
+### Decision
+
+`WebSocketConnection`：
+
+- 加 `callTimeout(30s)`。OkHttp 4.12 在 WebSocket 升级成功后会 `timeoutEarlyExit()`，
+  所以它只约束握手，不影响 `readTimeout(0)` 的长连接。
+- 重写 `onClosing`，回一个 `close(1000)`。
+- 新增 `restart()`：无条件关闭并重建、清零退避。
+- `close()` 对还在握手的连接用 `cancel()`，并递增代际 ID，使被关闭连接的异步回调全部作废。
+- Alarm 调度抽成 `ReconnectAlarm` 接口，生产实现 `SystemReconnectAlarm` 仍是
+  `AlarmManager.setExact(RTC_WAKEUP)` + Listener，行为不变，仅为单元测试可替换。
+
+`WebSocketService`：
+
+- 默认网络变了（`onAvailable` 收到与上次不同的 `Network`）调 `restart()`，其余情况仍调 `start()`。
+- 建连流程用 `Job` + `Mutex` 串行化；重建前先把 `connection` 置空。
+- 普通启动（打开应用）若连接已存在，调一次 `start()`：处于退避等待时立即重试，已连接时是空操作。
+- 服务端主动关闭时同步把 Repository 状态改为「重连中」。
+
+### Rationale
+
+用户反馈「服务一直在跑，但经常断开且不自动重连，手动点也不一定连得上」。逐条对应：
+
+1. **永久卡死在 CONNECTING**：`readTimeout(0)` 同样作用于握手响应读取。网络切换时 TCP
+   已建立、请求已发出但响应永远不来，连接就一直停在 CONNECTING。此后网络回调和 Alarm 调的
+   `start()` 都因「正在连接」而跳过，也不会排任何重连——只能杀进程。模拟器上 `docker pause`
+   服务端即可复现，加超时后 30 秒内失败并进入退避。
+2. **服务端关闭迟迟无感知**：OkHttp 只有双方都发过 close 才回调 `onClosed`，原实现的
+   `onClosing` 是空的，服务端重启/反代断开后要等 ping 超时（1-2 分钟）才走 `onFailure`。
+3. **网络切换后僵尸连接**：Wi-Fi ⇄ 移动网络切换时旧 socket 已死但状态仍是 CONNECTED，
+   `start()` 直接返回，同样要等 ping 超时再加 1 分钟退避。
+4. **手动重连的竞态**：`ACTION_RECONNECT` 关掉旧连接后没有置空，若这次 refresh 失败（如 401），
+   已关闭的旧对象会让之后的启动一直「忽略重复启动」；连点刷新还会并发建出多条连接。
+5. **退避期间打开应用无反应**：退避最长 20 分钟，期间打开应用只会看到「连接中断」。
+6. **界面状态不同步**：`onClose` 分支只改了通知栏，首页一直显示「已连接」。
+
+### Consequences
+
+- 1、2、5 与 `close()` 作废代际均有 `WebSocketConnectionTest` 覆盖（MockWebServer），
+  去掉对应修复后测试会失败，已验证
+- 单元测试开启 `unitTests.isReturnDefaultValues`，因为 `android.util.Log` 在 JVM 上是桩
+- 未解决：`setExact` 在 Doze 中会被推迟到维护窗口，深度休眠时断线要等亮屏/窗口才重连。
+  改用 `setExactAndAllowWhileIdle` 需要 `SCHEDULE_EXACT_ALARM`（Android 14 起默认不授予）
+  或改成 PendingIntent，属于更大的改动，暂不做

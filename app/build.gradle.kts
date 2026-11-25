@@ -73,6 +73,8 @@ android {
     }
 
     testOptions {
+        // WebSocketConnection 里的 android.util.Log 在 JVM 测试中是桩，让它返回默认值而不是抛异常
+        unitTests.isReturnDefaultValues = true
         unitTests.all {
             // Gradle 默认不把环境变量传给测试 JVM，集成测试（GOTIFY_E2E=1）需要它们
             listOf("GOTIFY_E2E", "GOTIFY_URL", "GOTIFY_CLIENT_TOKEN", "GOTIFY_APP_TOKEN")

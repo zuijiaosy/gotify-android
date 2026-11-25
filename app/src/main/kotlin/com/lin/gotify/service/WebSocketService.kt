@@ -17,9 +17,13 @@ import com.lin.gotify.net.GotifyError
 import com.lin.gotify.notify.NotificationService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -56,13 +60,33 @@ class WebSocketService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // 主线程（onStartCommand / Alarm）、ConnectivityThread、IO 协程都会读写
+    @Volatile
     private var connection: WebSocketConnection? = null
+
+    /** 正在进行的建连流程；串行化，避免连点刷新时并发建出多条连接 */
+    private var connectJob: Job? = null
+    private val connectMutex = Mutex()
+
     private var networkCallbackRegistered = false
+
+    /** 上一次的默认网络；变了说明旧 socket 绑在已失效的网络上 */
+    @Volatile
+    private var lastNetwork: Network? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            Log.i(TAG, "网络恢复，尝试重连")
-            connection?.start()
+            val previous = lastNetwork
+            lastNetwork = network
+            if (previous != null && previous != network) {
+                // Wi-Fi ⇄ 移动网络切换：旧连接状态还是 CONNECTED，start() 会跳过，必须强制重建
+                Log.i(TAG, "默认网络切换，强制重连")
+                connection?.restart()
+            } else {
+                Log.i(TAG, "网络可用，尝试重连")
+                connection?.start()
+            }
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -80,15 +104,32 @@ class WebSocketService : Service() {
         // 必须在 5 秒内调用 startForeground，网络操作要放到后面异步做
         startForegroundCompat()
 
+        val forced = intent?.action == ACTION_RECONNECT
         // 转屏/退后台会让 Activity 重建并再次调 start()，此时若无脑重连
         // 会平白掐断一次连接。只有显式要求重连才重建。
-        if (connection != null && intent?.action != ACTION_RECONNECT) {
-            Log.i(TAG, "连接已存在，忽略重复启动")
+        val existing = connection
+        if (existing != null && !forced) {
+            // 但若正处于退避等待（最长 20 分钟），用户打开应用时应立即重试：
+            // start() 在 CONNECTING/CONNECTED 时是空操作，不会打断现有连接
+            Log.i(TAG, "连接已存在，跳过重建")
+            existing.start()
+            return START_STICKY
+        }
+        if (!forced && connectJob?.isActive == true) {
+            Log.i(TAG, "正在建连，忽略重复启动")
             return START_STICKY
         }
 
-        connection?.close()
-        scope.launch { startPushService() }
+        connectJob?.cancel()
+        connectJob = scope.launch {
+            connectMutex.withLock {
+                // 先摘掉旧连接：若这次 refresh 失败（如 401）不会再建新连接，
+                // 留着已关闭的旧对象会让后续 start() 误以为"连接已存在"而永远不再尝试
+                connection?.close()
+                connection = null
+                startPushService()
+            }
+        }
         // START_STICKY：进程被系统回收后自动重建（官方同款）
         return START_STICKY
     }
@@ -124,10 +165,10 @@ class WebSocketService : Service() {
         }
 
         val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        connection = WebSocketConnection(
+        val newConnection = WebSocketConnection(
             baseUrl = config.serverURL,
             token = config.clientToken,
-            alarmManager = alarmManager,
+            alarm = SystemReconnectAlarm(alarmManager),
             onOpen = {
                 notifier.updateForeground("Gotify", "已连接")
                 // 首次连上与重连都要补拉：refresh 与流建立之间的间隙可能漏消息
@@ -138,18 +179,24 @@ class WebSocketService : Service() {
             },
             onClose = {
                 notifier.updateForeground("Gotify", "连接已断开，正在重连")
-                scope.launch { handleClose() }
+                scope.launch {
+                    // 原先只改了通知栏，界面会一直停在「已连接」
+                    repository.onStreamDisconnected("连接已断开，正在重连")
+                    handleClose()
+                }
             },
             onFailure = { status, reconnectIn ->
-                notifier.updateForeground("Gotify", "连接失败（$status），$reconnectIn 后重试")
-                scope.launch { repository.onStreamDisconnected("连接中断，稍后重连") }
+                val wait = reconnectIn.toChinese()
+                notifier.updateForeground("Gotify", "连接失败（$status），${wait}后重试")
+                scope.launch { repository.onStreamDisconnected("连接中断，${wait}后自动重试") }
             },
             onReconnected = {
                 // onOpen 已经触发补拉，这里只记录
                 Log.i(TAG, "WebSocket 重连成功")
             }
         )
-        connection?.start()
+        connection = newConnection
+        newConnection.start()
 
         if (!networkCallbackRegistered) {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -189,3 +236,7 @@ class WebSocketService : Service() {
         Log.w(TAG, "WebSocketService destroyed")
     }
 }
+
+/** 退避时长的中文展示：Duration.toString() 是 "1m" / "30s"，不适合给用户看 */
+private fun Duration.toChinese(): String =
+    if (inWholeSeconds < 60) "$inWholeSeconds 秒" else "$inWholeMinutes 分钟"

@@ -75,14 +75,20 @@ Android 不同：Activity 会随转屏、退到后台、内存回收而销毁重
 
 `WebSocketConnection` 用自增 ID 标记每一代连接，回调经 `syncExec(id)` 检查后才执行，
 旧连接的回调静默丢弃。否则重连过程中旧连接的延迟回调会串写状态。
-mac 版用 `refreshGeneration` 做同一件事。
+mac 版用 `refreshGeneration` 做同一件事。主动 `close()` 也会推进代际，
+否则被丢弃的连接对象会因 `cancel()` 引发的异步 `onFailure` 自己排一个重连 Alarm。
+
+重连入口（均见 ADR-A011）：失败后的指数退避 Alarm、服务端关闭后 15 秒、
+默认网络切换时强制 `restart()`、打开应用时 `start()`（退避中立即重试）、手动刷新（整条重建）。
+握手有 30 秒 `callTimeout`，保证不会永久停在 CONNECTING。
 
 `GotifyRepository` 则用 `Mutex` 串行化所有状态变更，保证流事件与手动刷新不会交错。
 
 ## 与官方 gotify/android 的关系
 
 保活部分（`WebSocketConnection` / `WebSocketService` 的结构、重连策略、Alarm 调度）
-移植自官方实现，见 ADR-A002。其余部分独立实现，砍掉了官方的 OIDC 登录、mTLS、
+移植自官方实现，见 ADR-A002；在其基础上补了握手超时、close 回应、
+网络切换强制重连等缺口，见 ADR-A011。其余部分独立实现，砍掉了官方的 OIDC 登录、mTLS、
 日志页、分享推送、图片加载、Markdown 表格与图片、消息删除、多主题等功能。
 
 规模对比：官方约 12500 行（Kotlin 4817 + 资源 XML 1466 + OpenAPI 生成的 Java 6217，零测试），
